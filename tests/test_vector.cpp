@@ -1595,6 +1595,117 @@ void test_vector_emplace_back_exception(){
     assert(ThrowingItem::alive == 0);
 }
 
+void test_vector_insert_lvalue_interface(){
+    c20_stl::vector<int> value;
+    std::vector<int> std_value;
+    const int element = 42;
+
+    static_assert(c20_stl::is_same_v<
+        decltype(value.insert(value.cend(), element)),
+        c20_stl::vector<int>::iterator>);
+    static_assert(c20_stl::is_same_v<
+        decltype(*value.insert(value.cend(), element)),
+        decltype(*std_value.insert(std_value.cend(), element))>);
+    static_assert(noexcept(value.insert(value.cend(), element)) ==
+                  noexcept(std_value.insert(std_value.cend(), element)));
+}
+
+void test_vector_insert_lvalue_end(){
+    c20_stl::vector<int> value;
+    std::vector<int> std_value;
+    const int first = 10;
+    const int second = 20;
+    const int third = 30;
+
+    // 空容器走扩容分支，旧元素迁移循环执行零次。
+    auto result = value.insert(value.cend(), first);
+    auto std_result = std_value.insert(std_value.cend(), first);
+    assert(result == value.begin());
+    assert(std_result == std_value.begin());
+    assert(*result == first);
+    assert_same_elements(value, std_value);
+
+    // 非空满容量：所有旧元素迁移完成后才提交新状态。
+    result = value.insert(value.cend(), second);
+    std_result = std_value.insert(std_value.cend(), second);
+    assert(result == value.end() - 1);
+    assert(*result == second);
+    assert(value.capacity() >= value.size());
+    assert_same_elements(value, std_value);
+
+    // 容量足够：不重新分配，返回值仍指向新尾部。
+    value.reserve(8);
+    std_value.reserve(8);
+    auto* data_before = value.data();
+    const auto capacity_before = value.capacity();
+
+    result = value.insert(value.cend(), third);
+    std_result = std_value.insert(std_value.cend(), third);
+    assert(result == value.end() - 1);
+    assert(*result == third);
+    assert(value.data() == data_before);
+    assert(value.capacity() == capacity_before);
+    assert_same_elements(value, std_value);
+}
+
+void test_vector_insert_lvalue_self_reference(){
+    c20_stl::vector<int> value{10, 20, 30};
+    std::vector<int> std_value{10, 20, 30};
+
+    assert(value.size() == value.capacity());
+    value.insert(value.cend(), value[0]);
+    std_value.insert(std_value.cend(), std_value[0]);
+    assert_same_elements(value, std_value);
+
+    value.reserve(10);
+    std_value.reserve(10);
+    auto* data_before = value.data();
+    value.insert(value.cend(), value[1]);
+    std_value.insert(std_value.cend(), std_value[1]);
+    assert(value.data() == data_before);
+    assert_same_elements(value, std_value);
+}
+
+void test_vector_insert_lvalue_exception(){
+    ThrowingItem::alive = 0;
+    {
+        ThrowingItem other;
+        ThrowingItem::copies_before_throw = 10;
+        c20_stl::vector<ThrowingItem> value(3, other);
+
+        auto* data_before = value.data();
+        const auto size_before = value.size();
+        const auto capacity_before = value.capacity();
+        const int alive_before = ThrowingItem::alive;
+
+        auto check_exception = [&](int copies_before_throw){
+            ThrowingItem::copies_before_throw = copies_before_throw;
+            bool threw = false;
+
+            try{
+                value.insert(value.cend(), other);
+            }
+            catch(int){
+                threw = true;
+            }
+
+            assert(threw);
+            assert(value.data() == data_before);
+            assert(value.size() == size_before);
+            assert(value.capacity() == capacity_before);
+            assert(ThrowingItem::alive == alive_before);
+        };
+
+        // 新尾部构造失败：只释放新缓冲区。
+        check_exception(0);
+
+        // 新尾部和一个旧元素构造成功，第二个旧元素迁移失败：
+        // 已迁移前缀与新尾部必须分别析构。
+        check_exception(2);
+    }
+    assert(ThrowingItem::alive == 0);
+}
+
 void test_vector_pop_back_interface(){
     c20_stl::vector<int> value{1, 2, 3};
     std::vector<int> std_value{1, 2, 3};
@@ -2279,6 +2390,11 @@ int main() {
     c20_stl::test_vector_emplace_back_move_only();
     c20_stl::test_vector_emplace_back_self_reference();
     c20_stl::test_vector_emplace_back_exception();
+
+    c20_stl::test_vector_insert_lvalue_interface();
+    c20_stl::test_vector_insert_lvalue_end();
+    c20_stl::test_vector_insert_lvalue_self_reference();
+    c20_stl::test_vector_insert_lvalue_exception();
 
     c20_stl::test_vector_pop_back_interface();
     c20_stl::test_vector_pop_back_basic();

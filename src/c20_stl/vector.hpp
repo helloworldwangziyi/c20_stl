@@ -400,10 +400,74 @@ public:
     }
 
     iterator insert(const_iterator pos, const T& value){
-        if(pos == cend()){
 
+        size_type old_size = size();
+        size_type old_capacity = capacity();
+
+        pointer old_start = start_;
+        pointer old_finish = finish_;
+
+        if(pos == cend()){
+            // 判断一下容量是否足够
+            if(old_size < old_capacity){
+                construct_at(finish_, value);
+                ++finish_;
+                return finish_ - 1;
+            }else if(old_size == old_capacity){
+                // 该扩容了
+                if(old_size == max_size()){
+                    throw std::length_error("vector::insert: size reached max_size");
+                }
+                size_type new_capacity = recommend_capacity(old_size + 1);
+                pointer new_start = allocator_.allocate(new_capacity);
+                pointer new_prefix_finish = new_start;
+                pointer new_tail = new_start + old_size;
+
+                // 先构造新尾部，保证 value 引用旧元素时仍然有效。
+                try{
+                    construct_at(new_tail, value);
+                }catch(...){
+                    allocator_.deallocate(new_start, new_capacity);
+                    throw;
+                }
+
+                // 再迁移旧前缀；失败时分别回滚已构造的前缀和新尾部。
+                try{
+                    for(size_type i = 0; i < old_size; ++i){
+                        if constexpr(std::is_nothrow_move_constructible_v<T> ||
+                                     !std::is_copy_constructible_v<T>){
+                            construct_at(new_prefix_finish, c20_stl::move(old_start[i]));
+                        }
+                        else{
+                            construct_at(new_prefix_finish, old_start[i]);
+                        }
+                        ++new_prefix_finish;
+                    }
+                }catch(...){
+                    while(new_prefix_finish != new_start){
+                        --new_prefix_finish;
+                        destroy_at(new_prefix_finish);
+                    }
+                    destroy_at(new_tail);
+                    allocator_.deallocate(new_start, new_capacity);
+                    throw;
+                }
+
+                while(old_finish != old_start){
+                    --old_finish;
+                    destroy_at(old_finish);
+                }
+                if(old_start != nullptr){
+                    allocator_.deallocate(old_start, old_capacity);
+                }
+
+                start_ = new_start;
+                finish_ = new_tail + 1;
+                end_of_storage_ = new_start + new_capacity;
+                return start_ + old_size;
+            }
         }
-        
+
     }
 
     iterator insert(const_iterator pos, T&& value){
