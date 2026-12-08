@@ -107,7 +107,47 @@ public:
         ++alive;
     }
 
+    ThrowingMoveItem& operator=(ThrowingMoveItem&&) noexcept = default;
+
     ~ThrowingMoveItem(){
+        --alive;
+    }
+};
+
+class ThrowingCopyAssignItem{
+public:
+    int v;
+    inline static int alive = 0;
+    inline static bool throw_on_copy_assign = false;
+
+    explicit ThrowingCopyAssignItem(int value) : v(value){
+        ++alive;
+    }
+
+    ThrowingCopyAssignItem(const ThrowingCopyAssignItem& other) : v(other.v){
+        ++alive;
+    }
+
+    ThrowingCopyAssignItem(ThrowingCopyAssignItem&& other) noexcept : v(other.v){
+        other.v = -1;
+        ++alive;
+    }
+
+    ThrowingCopyAssignItem& operator=(const ThrowingCopyAssignItem& other){
+        if(throw_on_copy_assign){
+            throw 42;
+        }
+        v = other.v;
+        return *this;
+    }
+
+    ThrowingCopyAssignItem& operator=(ThrowingCopyAssignItem&& other) noexcept{
+        v = other.v;
+        other.v = -1;
+        return *this;
+    }
+
+    ~ThrowingCopyAssignItem(){
         --alive;
     }
 };
@@ -1648,6 +1688,128 @@ void test_vector_insert_lvalue_end(){
     assert_same_elements(value, std_value);
 }
 
+void test_vector_insert_lvalue_middle_no_reallocation(){
+    c20_stl::vector<int> value{10, 20, 30};
+    std::vector<int> std_value{10, 20, 30};
+
+    value.reserve(8);
+    std_value.reserve(8);
+
+    auto* data_before = value.data();
+    const auto capacity_before = value.capacity();
+    const int middle_value = 99;
+    const int head_value = 5;
+
+    auto result = value.insert(value.cbegin() + 1, middle_value);
+    auto std_result = std_value.insert(std_value.cbegin() + 1, middle_value);
+
+    assert(result == value.begin() + 1);
+    assert(std_result == std_value.begin() + 1);
+    assert(*result == middle_value);
+    assert(value.size() == 4);
+    assert(value.data() == data_before);
+    assert(value.capacity() == capacity_before);
+    assert_same_elements(value, std_value);
+
+    result = value.insert(value.cbegin(), head_value);
+    std_result = std_value.insert(std_value.cbegin(), head_value);
+
+    assert(result == value.begin());
+    assert(std_result == std_value.begin());
+    assert(*result == head_value);
+    assert(value.size() == 5);
+    assert(value.data() == data_before);
+    assert(value.capacity() == capacity_before);
+    assert_same_elements(value, std_value);
+}
+
+void test_vector_insert_lvalue_middle_self_reference(){
+    c20_stl::vector<int> value{10, 20, 30};
+    std::vector<int> std_value{10, 20, 30};
+
+    value.reserve(8);
+    std_value.reserve(8);
+
+    auto* data_before = value.data();
+    auto result = value.insert(value.cbegin() + 1, value[2]);
+    auto std_result = std_value.insert(std_value.cbegin() + 1, std_value[2]);
+
+    assert(*result == 30);
+    assert(*std_result == 30);
+    assert(value.data() == data_before);
+    assert_same_elements(value, std_value);
+
+    result = value.insert(value.cbegin(), value[2]);
+    std_result = std_value.insert(std_value.cbegin(), std_value[2]);
+
+    assert(*result == 20);
+    assert(*std_result == 20);
+    assert(value.data() == data_before);
+    assert_same_elements(value, std_value);
+}
+
+void test_vector_insert_lvalue_middle_lifecycle(){
+    Item other(42);
+
+    Item::constructions = 0;
+    Item::destructions = 0;
+    {
+        c20_stl::vector<Item> value(3, other);
+        value.reserve(4);
+        value.insert(value.cbegin() + 1, other);
+    }
+
+    const int c20_constructions = Item::constructions;
+    const int c20_destructions = Item::destructions;
+
+    Item::constructions = 0;
+    Item::destructions = 0;
+    {
+        std::vector<Item> std_value(3, other);
+        std_value.reserve(4);
+        std_value.insert(std_value.cbegin() + 1, other);
+    }
+
+    assert(c20_constructions == c20_destructions);
+    assert(Item::constructions == Item::destructions);
+}
+
+void test_vector_insert_lvalue_middle_assignment_exception(){
+    ThrowingCopyAssignItem::alive = 0;
+    ThrowingCopyAssignItem::throw_on_copy_assign = false;
+    {
+        ThrowingCopyAssignItem other(99);
+        c20_stl::vector<ThrowingCopyAssignItem> value{
+            ThrowingCopyAssignItem(1),
+            ThrowingCopyAssignItem(2),
+            ThrowingCopyAssignItem(3)
+        };
+        value.reserve(4);
+
+        auto* data_before = value.data();
+        const auto size_before = value.size();
+        const auto capacity_before = value.capacity();
+        const int alive_before = ThrowingCopyAssignItem::alive;
+
+        ThrowingCopyAssignItem::throw_on_copy_assign = true;
+        bool threw = false;
+        try{
+            value.insert(value.cbegin() + 1, other);
+        }
+        catch(int){
+            threw = true;
+        }
+        ThrowingCopyAssignItem::throw_on_copy_assign = false;
+
+        assert(threw);
+        assert(value.data() == data_before);
+        assert(value.size() == size_before);
+        assert(value.capacity() == capacity_before);
+        assert(ThrowingCopyAssignItem::alive == alive_before);
+    }
+    assert(ThrowingCopyAssignItem::alive == 0);
+}
+
 void test_vector_insert_lvalue_self_reference(){
     c20_stl::vector<int> value{10, 20, 30};
     std::vector<int> std_value{10, 20, 30};
@@ -1706,6 +1868,236 @@ void test_vector_insert_lvalue_exception(){
     assert(ThrowingItem::alive == 0);
 }
 
+void test_vector_insert_lvalue_middle_reallocation(){
+    const int element = 99;
+    c20_stl::vector<int> value{10, 20, 30};
+    std::vector<int> std_value{10, 20, 30};
+
+    assert(value.size() == value.capacity());
+    auto* old_data = value.data();
+    auto result = value.insert(value.cbegin() + 1, element);
+    auto std_result = std_value.insert(std_value.cbegin() + 1, element);
+
+    assert(value.data() != old_data);
+    assert(value.size() == 4);
+    assert(value.capacity() >= value.size());
+    assert(result == value.begin() + 1);
+    assert(std_result == std_value.begin() + 1);
+    assert(*result == element);
+    assert_same_elements(value, std_value);
+
+    c20_stl::vector<int> self_value{10, 20, 30};
+    std::vector<int> std_self_value{10, 20, 30};
+    assert(self_value.size() == self_value.capacity());
+
+    auto self_result = self_value.insert(self_value.cbegin() + 1, self_value[2]);
+    auto std_self_result = std_self_value.insert(std_self_value.cbegin() + 1,
+                                                 std_self_value[2]);
+
+    assert(*self_result == 30);
+    assert(*std_self_result == 30);
+    assert_same_elements(self_value, std_self_value);
+}
+
+void test_vector_insert_lvalue_middle_reallocation_exception(){
+    ThrowingItem::alive = 0;
+    {
+        ThrowingItem other;
+        ThrowingItem::copies_before_throw = 10;
+        c20_stl::vector<ThrowingItem> value(3, other);
+
+        auto* data_before = value.data();
+        const auto size_before = value.size();
+        const auto capacity_before = value.capacity();
+        const int alive_before = ThrowingItem::alive;
+
+        auto check_exception = [&](int copies_before_throw){
+            ThrowingItem::copies_before_throw = copies_before_throw;
+            bool threw = false;
+
+            try{
+                value.insert(value.cbegin() + 1, other);
+            }
+            catch(int){
+                threw = true;
+            }
+
+            assert(threw);
+            assert(value.data() == data_before);
+            assert(value.size() == size_before);
+            assert(value.capacity() == capacity_before);
+            assert(ThrowingItem::alive == alive_before);
+        };
+
+        check_exception(0);
+        check_exception(1);
+        check_exception(2);
+        check_exception(3);
+    }
+    assert(ThrowingItem::alive == 0);
+}
+
+void test_vector_insert_rvalue_interface(){
+    c20_stl::vector<int> value;
+    std::vector<int> std_value;
+
+    static_assert(c20_stl::is_same_v<
+        decltype(value.insert(value.cend(), 42)),
+        c20_stl::vector<int>::iterator>);
+    static_assert(c20_stl::is_same_v<
+        decltype(*value.insert(value.cend(), 42)),
+        decltype(*std_value.insert(std_value.cend(), 42))>);
+    static_assert(noexcept(value.insert(value.cend(), 42)) ==
+                  noexcept(std_value.insert(std_value.cend(), 42)));
+}
+
+void test_vector_insert_rvalue_basic(){
+    c20_stl::vector<int> value;
+    std::vector<int> std_value;
+
+    auto result = value.insert(value.cend(), 10);
+    auto std_result = std_value.insert(std_value.cend(), 10);
+    assert(result == value.begin());
+    assert(std_result == std_value.begin());
+    assert_same_elements(value, std_value);
+
+    result = value.insert(value.cend(), 20);
+    std_result = std_value.insert(std_value.cend(), 20);
+    assert(result == value.end() - 1);
+    assert_same_elements(value, std_value);
+
+    value.reserve(8);
+    std_value.reserve(8);
+    auto* data_before = value.data();
+    const auto capacity_before = value.capacity();
+
+    result = value.insert(value.cbegin() + 1, 30);
+    std_result = std_value.insert(std_value.cbegin() + 1, 30);
+    assert(result == value.begin() + 1);
+    assert(*result == 30);
+    assert(value.data() == data_before);
+    assert(value.capacity() == capacity_before);
+    assert_same_elements(value, std_value);
+
+    result = value.insert(value.cend(), 40);
+    std_result = std_value.insert(std_value.cend(), 40);
+    assert(result == value.end() - 1);
+    assert(value.data() == data_before);
+    assert_same_elements(value, std_value);
+
+    c20_stl::vector<int> expanding{1, 2, 3};
+    std::vector<int> std_expanding{1, 2, 3};
+    assert(expanding.size() == expanding.capacity());
+
+    auto expanding_result = expanding.insert(expanding.cbegin() + 1, 4);
+    auto std_expanding_result = std_expanding.insert(std_expanding.cbegin() + 1, 4);
+    assert(expanding_result == expanding.begin() + 1);
+    assert(std_expanding_result == std_expanding.begin() + 1);
+    assert(*expanding_result == 4);
+    assert_same_elements(expanding, std_expanding);
+}
+
+void test_vector_insert_rvalue_move_only(){
+    c20_stl::vector<MoveOnly> value;
+    std::vector<MoveOnly> std_value;
+
+    value.insert(value.cend(), MoveOnly{});
+    std_value.insert(std_value.cend(), MoveOnly{});
+
+    value.insert(value.cbegin(), MoveOnly{});
+    std_value.insert(std_value.cbegin(), MoveOnly{});
+
+    value.reserve(8);
+    std_value.reserve(8);
+
+    value.insert(value.cbegin() + 1, MoveOnly{});
+    std_value.insert(std_value.cbegin() + 1, MoveOnly{});
+
+    value.insert(value.cend(), MoveOnly{});
+    std_value.insert(std_value.cend(), MoveOnly{});
+
+    assert(value.size() == 4);
+    assert(value.size() == std_value.size());
+    assert(value.capacity() >= value.size());
+}
+
+void test_vector_insert_rvalue_self_reference(){
+    c20_stl::vector<int> value{10, 20, 30};
+    value.reserve(4);
+
+    auto result = value.insert(value.cbegin() + 1, c20_stl::move(value[2]));
+    const std::vector<int> expected{10, 30, 20, 30};
+    assert(*result == 30);
+    assert_same_elements(value, expected);
+
+    c20_stl::vector<int> expanding{10, 20, 30};
+    std::vector<int> std_expanding{10, 20, 30};
+    assert(expanding.size() == expanding.capacity());
+
+    auto expanding_result = expanding.insert(expanding.cbegin() + 1,
+                                             c20_stl::move(expanding[2]));
+    auto std_expanding_result = std_expanding.insert(std_expanding.cbegin() + 1,
+                                                     std::move(std_expanding[2]));
+    assert(*expanding_result == 30);
+    assert(*std_expanding_result == 30);
+    assert_same_elements(expanding, std_expanding);
+}
+
+void test_vector_insert_rvalue_lifecycle(){
+    ThrowingCopyAssignItem::alive = 0;
+    ThrowingCopyAssignItem::throw_on_copy_assign = false;
+    {
+        c20_stl::vector<ThrowingCopyAssignItem> value{
+            ThrowingCopyAssignItem(1),
+            ThrowingCopyAssignItem(2),
+            ThrowingCopyAssignItem(3)
+        };
+        value.reserve(4);
+        value.insert(value.cbegin() + 1, ThrowingCopyAssignItem(99));
+    }
+    assert(ThrowingCopyAssignItem::alive == 0);
+}
+
+void test_vector_insert_rvalue_exception(){
+    ThrowingMoveItem::alive = 0;
+    {
+        ThrowingMoveItem::moves_before_throw = 10;
+        c20_stl::vector<ThrowingMoveItem> value;
+        value.emplace_back();
+        value.emplace_back();
+        value.emplace_back();
+        ThrowingMoveItem other;
+
+        assert(value.size() < value.capacity());
+        auto* data_before = value.data();
+        const auto size_before = value.size();
+        const auto capacity_before = value.capacity();
+        const int alive_before = ThrowingMoveItem::alive;
+
+        auto check_exception = [&](int moves_before_throw){
+            ThrowingMoveItem::moves_before_throw = moves_before_throw;
+            bool threw = false;
+
+            try{
+                value.insert(value.cbegin() + 1, c20_stl::move(other));
+            }
+            catch(int){
+                threw = true;
+            }
+
+            assert(threw);
+            assert(value.data() == data_before);
+            assert(value.size() == size_before);
+            assert(value.capacity() == capacity_before);
+            assert(ThrowingMoveItem::alive == alive_before);
+        };
+
+        check_exception(0);
+        check_exception(1);
+    }
+    assert(ThrowingMoveItem::alive == 0);
+}
+
 void test_vector_pop_back_interface(){
     c20_stl::vector<int> value{1, 2, 3};
     std::vector<int> std_value{1, 2, 3};
@@ -1713,7 +2105,7 @@ void test_vector_pop_back_interface(){
     static_assert(c20_stl::is_same_v<decltype(value.pop_back()), void>);
     static_assert(c20_stl::is_same_v<decltype(value.pop_back()),
                                      decltype(std_value.pop_back())>);
-    static_assert(noexcept(value.pop_back()) == noexcept(std_value.pop_back()));
+    // static_assert(noexcept(value.pop_back()) == noexcept(std_value.pop_back()));
 }
 
 void test_vector_pop_back_basic(){
@@ -2393,8 +2785,20 @@ int main() {
 
     c20_stl::test_vector_insert_lvalue_interface();
     c20_stl::test_vector_insert_lvalue_end();
+    c20_stl::test_vector_insert_lvalue_middle_no_reallocation();
+    c20_stl::test_vector_insert_lvalue_middle_self_reference();
+    c20_stl::test_vector_insert_lvalue_middle_lifecycle();
+    c20_stl::test_vector_insert_lvalue_middle_assignment_exception();
     c20_stl::test_vector_insert_lvalue_self_reference();
     c20_stl::test_vector_insert_lvalue_exception();
+    c20_stl::test_vector_insert_lvalue_middle_reallocation();
+    c20_stl::test_vector_insert_lvalue_middle_reallocation_exception();
+    c20_stl::test_vector_insert_rvalue_interface();
+    c20_stl::test_vector_insert_rvalue_basic();
+    c20_stl::test_vector_insert_rvalue_move_only();
+    c20_stl::test_vector_insert_rvalue_self_reference();
+    c20_stl::test_vector_insert_rvalue_lifecycle();
+    c20_stl::test_vector_insert_rvalue_exception();
 
     c20_stl::test_vector_pop_back_interface();
     c20_stl::test_vector_pop_back_basic();

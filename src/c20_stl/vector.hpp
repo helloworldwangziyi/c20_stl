@@ -400,78 +400,11 @@ public:
     }
 
     iterator insert(const_iterator pos, const T& value){
-
-        size_type old_size = size();
-        size_type old_capacity = capacity();
-
-        pointer old_start = start_;
-        pointer old_finish = finish_;
-
-        if(pos == cend()){
-            // 判断一下容量是否足够
-            if(old_size < old_capacity){
-                construct_at(finish_, value);
-                ++finish_;
-                return finish_ - 1;
-            }else if(old_size == old_capacity){
-                // 该扩容了
-                if(old_size == max_size()){
-                    throw std::length_error("vector::insert: size reached max_size");
-                }
-                size_type new_capacity = recommend_capacity(old_size + 1);
-                pointer new_start = allocator_.allocate(new_capacity);
-                pointer new_prefix_finish = new_start;
-                pointer new_tail = new_start + old_size;
-
-                // 先构造新尾部，保证 value 引用旧元素时仍然有效。
-                try{
-                    construct_at(new_tail, value);
-                }catch(...){
-                    allocator_.deallocate(new_start, new_capacity);
-                    throw;
-                }
-
-                // 再迁移旧前缀；失败时分别回滚已构造的前缀和新尾部。
-                try{
-                    for(size_type i = 0; i < old_size; ++i){
-                        if constexpr(std::is_nothrow_move_constructible_v<T> ||
-                                     !std::is_copy_constructible_v<T>){
-                            construct_at(new_prefix_finish, c20_stl::move(old_start[i]));
-                        }
-                        else{
-                            construct_at(new_prefix_finish, old_start[i]);
-                        }
-                        ++new_prefix_finish;
-                    }
-                }catch(...){
-                    while(new_prefix_finish != new_start){
-                        --new_prefix_finish;
-                        destroy_at(new_prefix_finish);
-                    }
-                    destroy_at(new_tail);
-                    allocator_.deallocate(new_start, new_capacity);
-                    throw;
-                }
-
-                while(old_finish != old_start){
-                    --old_finish;
-                    destroy_at(old_finish);
-                }
-                if(old_start != nullptr){
-                    allocator_.deallocate(old_start, old_capacity);
-                }
-
-                start_ = new_start;
-                finish_ = new_tail + 1;
-                end_of_storage_ = new_start + new_capacity;
-                return start_ + old_size;
-            }
-        }
-
+        return insert_one(pos, value);
     }
 
     iterator insert(const_iterator pos, T&& value){
-
+        return insert_one(pos, c20_stl::move(value));
     }
 
 
@@ -660,6 +593,111 @@ public:
     }
 
 private:
+    template<typename U>
+    iterator insert_one(const_iterator pos, U&& value){
+        const size_type old_size = size();
+        const size_type old_capacity = capacity();
+        const size_type index = pos == cend()
+                              ? old_size
+                              : static_cast<size_type>(pos - cbegin());
+
+        if(old_size < old_capacity){
+            if(index == old_size){
+                construct_at(finish_, c20_stl::forward<U>(value));
+                ++finish_;
+                return finish_ - 1;
+            }
+
+            pointer insert_pos = start_ + index;
+            T value_copy(c20_stl::forward<U>(value));
+
+            construct_at(finish_, c20_stl::move(*(finish_ - 1)));
+            try{
+                for(pointer p = finish_ - 1; p != insert_pos; --p){
+                    *p = c20_stl::move(*(p - 1));
+                }
+                *insert_pos = c20_stl::forward<U>(value_copy);
+            }catch(...){
+                destroy_at(finish_);
+                throw;
+            }
+
+            ++finish_;
+            return insert_pos;
+        }
+
+        if(old_size == max_size()){
+            throw std::length_error("vector::insert: size reached max_size");
+        }
+
+        const size_type new_capacity = recommend_capacity(old_size + 1);
+        pointer old_start = start_;
+        pointer old_finish = finish_;
+
+        pointer new_start = allocator_.allocate(new_capacity);
+        pointer new_inserted = new_start + index;
+        pointer new_prefix_finish = new_start;
+        pointer new_suffix = new_inserted + 1;
+        pointer new_suffix_finish = new_suffix;
+
+        // 先保存新元素，避免 value 引用旧存储时在迁移过程中失效。
+        try{
+            construct_at(new_inserted, c20_stl::forward<U>(value));
+        }catch(...){
+            allocator_.deallocate(new_start, new_capacity);
+            throw;
+        }
+
+        try{
+            for(size_type i = 0; i < index; ++i){
+                if constexpr(std::is_nothrow_move_constructible_v<T> ||
+                             !std::is_copy_constructible_v<T>){
+                    construct_at(new_prefix_finish, c20_stl::move(old_start[i]));
+                }
+                else{
+                    construct_at(new_prefix_finish, old_start[i]);
+                }
+                ++new_prefix_finish;
+            }
+
+            for(size_type i = index; i < old_size; ++i){
+                if constexpr(std::is_nothrow_move_constructible_v<T> ||
+                             !std::is_copy_constructible_v<T>){
+                    construct_at(new_suffix_finish, c20_stl::move(old_start[i]));
+                }
+                else{
+                    construct_at(new_suffix_finish, old_start[i]);
+                }
+                ++new_suffix_finish;
+            }
+        }catch(...){
+            while(new_suffix_finish != new_suffix){
+                --new_suffix_finish;
+                destroy_at(new_suffix_finish);
+            }
+            while(new_prefix_finish != new_start){
+                --new_prefix_finish;
+                destroy_at(new_prefix_finish);
+            }
+            destroy_at(new_inserted);
+            allocator_.deallocate(new_start, new_capacity);
+            throw;
+        }
+
+        while(old_finish != old_start){
+            --old_finish;
+            destroy_at(old_finish);
+        }
+        if(old_start != nullptr){
+            allocator_.deallocate(old_start, old_capacity);
+        }
+
+        start_ = new_start;
+        finish_ = new_suffix_finish;
+        end_of_storage_ = new_start + new_capacity;
+        return new_inserted;
+    }
+
     size_type recommend_capacity(size_type requested) const{
         const size_type ms = max_size();
         if(requested > ms){
