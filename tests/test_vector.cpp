@@ -3053,6 +3053,322 @@ void test_vector_emplace_exception(){
     assert(ThrowingMoveAssignItem::alive == 0);
 }
 
+
+void test_vector_insert_count_interface(){
+    c20_stl::vector<int> value;
+    std::vector<int> std_value;
+    const int element = 42;
+
+    static_assert(c20_stl::is_same_v<
+        decltype(value.insert(value.cend(), 3, element)),
+        c20_stl::vector<int>::iterator>);
+    static_assert(std::is_same_v<
+        decltype(*value.insert(value.cend(), 3, element)),
+        decltype(*std_value.insert(std_value.cend(), 3, element))>);
+    static_assert(noexcept(value.insert(value.cend(), 3, element)) ==
+                  noexcept(std_value.insert(std_value.cend(), 3, element)));
+}
+
+void test_vector_insert_count_zero(){
+    c20_stl::vector<int> empty;
+    std::vector<int> std_empty;
+    auto result = empty.insert(empty.cend(), 0, 42);
+    auto std_result = std_empty.insert(std_empty.cend(), 0, 42);
+    assert(result == empty.end());
+    assert(std_result == std_empty.end());
+    assert(empty.data() == nullptr);
+    assert(empty.size() == 0);
+    assert(empty.capacity() == 0);
+
+    c20_stl::vector<int> value{10, 20, 30};
+    std::vector<int> std_value{10, 20, 30};
+    value.reserve(6);
+    std_value.reserve(6);
+    auto* data_before = value.data();
+    const auto capacity_before = value.capacity();
+
+    result = value.insert(value.cbegin() + 1, 0, 42);
+    std_result = std_value.insert(std_value.cbegin() + 1, 0, 42);
+    assert(result == value.begin() + 1);
+    assert(std_result == std_value.begin() + 1);
+    assert(value.data() == data_before);
+    assert(value.capacity() == capacity_before);
+    assert_same_elements(value, std_value);
+
+    result = value.insert(value.cend(), 0, 42);
+    std_result = std_value.insert(std_value.cend(), 0, 42);
+    assert(result == value.end());
+    assert(std_result == std_value.end());
+    assert(value.data() == data_before);
+    assert(value.capacity() == capacity_before);
+    assert_same_elements(value, std_value);
+}
+
+void test_vector_insert_count_length_error(){
+    c20_stl::vector<int> value{42};
+    std::vector<int> std_value{42};
+    auto* data_before = value.data();
+    const auto size_before = value.size();
+    const auto capacity_before = value.capacity();
+
+    bool threw = false;
+    try{
+        value.insert(value.cend(), value.max_size(), 7);
+    }
+    catch(const std::length_error&){
+        threw = true;
+    }
+
+    bool std_threw = false;
+    try{
+        std_value.insert(std_value.cend(), std_value.max_size(), 7);
+    }
+    catch(const std::length_error&){
+        std_threw = true;
+    }
+
+    assert(threw);
+    assert(std_threw);
+    assert(value.data() == data_before);
+    assert(value.size() == size_before);
+    assert(value.capacity() == capacity_before);
+    assert(value[0] == 42);
+}
+
+void test_vector_insert_count(){
+    c20_stl::vector<int> value{10, 20};
+    std::vector<int> std_value{10, 20};
+
+    value.reserve(8);
+    std_value.reserve(8);
+
+    auto* data_before = value.data();
+
+    auto result = value.insert(value.cend(), 3, 99);
+    auto std_result = std_value.insert(std_value.cend(), 3, 99);
+
+    assert(result == value.begin() + 2);
+    assert(*result == 99);
+    assert(std_result == std_value.begin() + 2);
+    assert(value.size() == 5);
+    assert(value.data() == data_before);
+    assert_same_elements(value, std_value);
+
+    // 后缀长度大于 count：尾部构造、后缀赋值、插入区域赋值。
+    c20_stl::vector<int> long_suffix{10, 20, 30, 40, 50};
+    std::vector<int> std_long_suffix{10, 20, 30, 40, 50};
+    long_suffix.reserve(8);
+    std_long_suffix.reserve(8);
+    data_before = long_suffix.data();
+
+    result = long_suffix.insert(long_suffix.cbegin() + 1, 2, 99);
+    std_result = std_long_suffix.insert(std_long_suffix.cbegin() + 1, 2, 99);
+    assert(result == long_suffix.begin() + 1);
+    assert(*result == 99);
+    assert(std_result == std_long_suffix.begin() + 1);
+    assert(long_suffix.data() == data_before);
+    assert_same_elements(long_suffix, std_long_suffix);
+
+    // 后缀长度小于 count：分别回滚新后缀段和新增 value 段。
+    c20_stl::vector<int> short_suffix{10, 20, 30};
+    std::vector<int> std_short_suffix{10, 20, 30};
+    short_suffix.reserve(10);
+    std_short_suffix.reserve(10);
+    data_before = short_suffix.data();
+
+    result = short_suffix.insert(short_suffix.cbegin() + 2, 4, 88);
+    std_result = std_short_suffix.insert(std_short_suffix.cbegin() + 2, 4, 88);
+    assert(result == short_suffix.begin() + 2);
+    assert(*result == 88);
+    assert(std_result == std_short_suffix.begin() + 2);
+    assert(short_suffix.data() == data_before);
+    assert_same_elements(short_suffix, std_short_suffix);
+}
+
+void test_vector_insert_count_reallocation(){
+    c20_stl::vector<int> empty;
+    std::vector<int> std_empty;
+    auto result = empty.insert(empty.cend(), 3, 7);
+    auto std_result = std_empty.insert(std_empty.cend(), 3, 7);
+    assert(result == empty.begin());
+    assert(*result == 7);
+    assert(std_result == std_empty.begin());
+    assert(empty.size() == 3);
+    assert(empty.capacity() >= empty.size());
+    assert_same_elements(empty, std_empty);
+
+    c20_stl::vector<int> value{10, 20, 30};
+    std::vector<int> std_value{10, 20, 30};
+    assert(value.size() == value.capacity());
+    result = value.insert(value.cbegin() + 1, 2, 99);
+    std_result = std_value.insert(std_value.cbegin() + 1, 2, 99);
+    assert(result == value.begin() + 1);
+    assert(*result == 99);
+    assert(std_result == std_value.begin() + 1);
+    assert(value.size() == 5);
+    assert(value.capacity() >= value.size());
+    assert_same_elements(value, std_value);
+
+    // count 超过当前增长容量，最终容量必须覆盖全部新元素。
+    c20_stl::vector<int> large{10, 20, 30};
+    std::vector<int> std_large{10, 20, 30};
+    result = large.insert(large.cbegin() + 1, 10, 8);
+    std_result = std_large.insert(std_large.cbegin() + 1, 10, 8);
+    assert(result == large.begin() + 1);
+    assert(*result == 8);
+    assert(std_result == std_large.begin() + 1);
+    assert(large.size() == 13);
+    assert(large.capacity() >= large.size());
+    assert_same_elements(large, std_large);
+
+    c20_stl::vector<int> self{10, 20, 30};
+    std::vector<int> std_self{10, 20, 30};
+    result = self.insert(self.cbegin() + 1, 2, self[2]);
+    std_result = std_self.insert(std_self.cbegin() + 1, 2, std_self[2]);
+    assert(result == self.begin() + 1);
+    assert(*result == 30);
+    assert(std_result == std_self.begin() + 1);
+    assert_same_elements(self, std_self);
+}
+
+void test_vector_insert_count_reallocation_exception(){
+    ThrowingItem::alive = 0;
+    {
+        ThrowingItem other;
+        ThrowingItem::copies_before_throw = 100;
+        c20_stl::vector<ThrowingItem> value(3, other);
+
+        auto* data_before = value.data();
+        const auto size_before = value.size();
+        const auto capacity_before = value.capacity();
+        const int alive_before = ThrowingItem::alive;
+
+        auto check_exception = [&](int copies_before_throw){
+            ThrowingItem::copies_before_throw = copies_before_throw;
+            bool threw = false;
+
+            try{
+                value.insert(value.cbegin() + 1, 2, other);
+            }
+            catch(int){
+                threw = true;
+            }
+
+            assert(threw);
+            assert(value.data() == data_before);
+            assert(value.size() == size_before);
+            assert(value.capacity() == capacity_before);
+            assert(ThrowingItem::alive == alive_before);
+        };
+
+        // 依次覆盖临时值、新区间、旧前缀和旧后缀不同位置的失败。
+        check_exception(0);
+        check_exception(1);
+        check_exception(2);
+        check_exception(3);
+        check_exception(4);
+        check_exception(5);
+    }
+    assert(ThrowingItem::alive == 0);
+}
+
+void test_vector_insert_count_middle_exception(){
+    ThrowingItem::alive = 0;
+    {
+        ThrowingItem other;
+        ThrowingItem::copies_before_throw = 100;
+        c20_stl::vector<ThrowingItem> value(4, other);
+        ThrowingItem::copies_before_throw = 100;
+        value.reserve(8);
+
+        auto* data_before = value.data();
+        const auto size_before = value.size();
+        const auto capacity_before = value.capacity();
+        const int alive_before = ThrowingItem::alive;
+
+        // 后缀大于 count：第二个尾部构造失败，只回滚第一个新构造对象。
+        ThrowingItem::copies_before_throw = 2;
+        bool threw = false;
+        try{
+            value.insert(value.cbegin() + 1, 2, other);
+        }
+        catch(int){
+            threw = true;
+        }
+
+        assert(threw);
+        assert(value.data() == data_before);
+        assert(value.size() == size_before);
+        assert(value.capacity() == capacity_before);
+        assert(ThrowingItem::alive == alive_before);
+    }
+    assert(ThrowingItem::alive == 0);
+
+    ThrowingItem::alive = 0;
+    {
+        ThrowingItem other;
+        ThrowingItem::copies_before_throw = 100;
+        c20_stl::vector<ThrowingItem> value(2, other);
+        ThrowingItem::copies_before_throw = 100;
+        value.reserve(6);
+
+        auto* data_before = value.data();
+        const auto size_before = value.size();
+        const auto capacity_before = value.capacity();
+        const int alive_before = ThrowingItem::alive;
+
+        // 后缀不超过 count：第二个新增 value 构造失败，两段裸内存分别回滚。
+        ThrowingItem::copies_before_throw = 3;
+        bool threw = false;
+        try{
+            value.insert(value.cbegin() + 1, 3, other);
+        }
+        catch(int){
+            threw = true;
+        }
+
+        assert(threw);
+        assert(value.data() == data_before);
+        assert(value.size() == size_before);
+        assert(value.capacity() == capacity_before);
+        assert(ThrowingItem::alive == alive_before);
+    }
+    assert(ThrowingItem::alive == 0);
+
+    ThrowingMoveAssignItem::alive = 0;
+    {
+        c20_stl::vector<ThrowingMoveAssignItem> value;
+        value.reserve(8);
+        value.emplace_back(10);
+        value.emplace_back(20);
+        value.emplace_back(30);
+        value.emplace_back(40);
+
+        auto* data_before = value.data();
+        const auto size_before = value.size();
+        const auto capacity_before = value.capacity();
+        const int alive_before = ThrowingMoveAssignItem::alive;
+
+        // 向后移动赋值失败：析构新构造的尾部，旧内容允许已经部分移动。
+        ThrowingMoveAssignItem::move_assignments_before_throw = 0;
+        bool threw = false;
+        try{
+            value.insert(value.cbegin() + 1, 2,
+                         ThrowingMoveAssignItem{99});
+        }
+        catch(int){
+            threw = true;
+        }
+
+        assert(threw);
+        assert(value.data() == data_before);
+        assert(value.size() == size_before);
+        assert(value.capacity() == capacity_before);
+        assert(ThrowingMoveAssignItem::alive == alive_before);
+    }
+    assert(ThrowingMoveAssignItem::alive == 0);
+}
+
 }
 
 int main() {
@@ -3156,4 +3472,12 @@ int main() {
     c20_stl::test_vector_emplace_move_only();
     c20_stl::test_vector_emplace_self_reference();
     c20_stl::test_vector_emplace_exception();
+
+    c20_stl::test_vector_insert_count_interface();
+    c20_stl::test_vector_insert_count_zero();
+    c20_stl::test_vector_insert_count_length_error();
+    c20_stl::test_vector_insert_count();
+    c20_stl::test_vector_insert_count_reallocation();
+    c20_stl::test_vector_insert_count_reallocation_exception();
+    c20_stl::test_vector_insert_count_middle_exception();
 }
