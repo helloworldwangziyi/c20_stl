@@ -7,6 +7,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include <iostream>
 
 namespace c20_stl{
 
@@ -148,6 +149,45 @@ public:
     }
 
     ~ThrowingCopyAssignItem(){
+        --alive;
+    }
+};
+
+class ThrowingMoveAssignItem{
+public:
+    int v;
+    inline static int alive = 0;
+    inline static int move_assignments_before_throw = 0;
+
+    explicit ThrowingMoveAssignItem(int value) : v(value){
+        ++alive;
+    }
+
+    ThrowingMoveAssignItem(const ThrowingMoveAssignItem& other) : v(other.v){
+        ++alive;
+    }
+
+    ThrowingMoveAssignItem(ThrowingMoveAssignItem&& other) noexcept : v(other.v){
+        other.v = -1;
+        ++alive;
+    }
+
+    ThrowingMoveAssignItem& operator=(const ThrowingMoveAssignItem& other){
+        v = other.v;
+        return *this;
+    }
+
+    ThrowingMoveAssignItem& operator=(ThrowingMoveAssignItem&& other){
+        if(move_assignments_before_throw == 0){
+            throw 42;
+        }
+        --move_assignments_before_throw;
+        v = other.v;
+        other.v = -1;
+        return *this;
+    }
+
+    ~ThrowingMoveAssignItem(){
         --alive;
     }
 };
@@ -2728,6 +2768,291 @@ void test_vector_resize_value_self_reference(){
     }
 }
 
+void test_vector_emplace_interface(){
+    c20_stl::vector<EmplaceItem> value;
+    std::vector<EmplaceItem> std_value;
+
+    static_assert(c20_stl::is_same_v<
+        decltype(value.emplace(value.cend(), 1, 2)),
+        c20_stl::vector<EmplaceItem>::iterator>);
+    static_assert(std::is_same_v<
+        decltype(*value.emplace(value.cend(), 1, 2)),
+        decltype(*std_value.emplace(std_value.cend(), 1, 2))>);
+    static_assert(noexcept(value.emplace(value.cend(), 1, 2)) ==
+                  noexcept(std_value.emplace(std_value.cend(), 1, 2)));
+}
+
+void test_vector_emplace_basic(){
+    c20_stl::vector<EmplaceItem> value;
+    std::vector<EmplaceItem> std_value;
+
+    auto result = value.emplace(value.cend(), 10, 100);
+    auto std_result = std_value.emplace(std_value.cend(), 10, 100);
+    assert(result == value.begin());
+    assert(std_result == std_value.begin());
+    assert(result->first == 10);
+    assert(result->second == 100);
+    assert_same_elements(value, std_value);
+
+    result = value.emplace(value.cend(), 20, 200);
+    std_result = std_value.emplace(std_value.cend(), 20, 200);
+    assert(result == value.end() - 1);
+    assert(result->first == 20);
+    assert(result->second == 200);
+    assert_same_elements(value, std_value);
+
+    c20_stl::vector<EmplaceItem> head;
+    std::vector<EmplaceItem> std_head;
+    head.emplace_back(20, 200);
+    std_head.emplace_back(20, 200);
+    assert(head.size() == head.capacity());
+
+    result = head.emplace(head.cbegin(), 10, 100);
+    std_result = std_head.emplace(std_head.cbegin(), 10, 100);
+    assert(result == head.begin());
+    assert(result->first == 10);
+    assert(result->second == 100);
+    assert_same_elements(head, std_head);
+}
+
+void test_vector_emplace_no_reallocation(){
+    c20_stl::vector<EmplaceItem> value;
+    std::vector<EmplaceItem> std_value;
+    value.emplace_back(10, 100);
+    value.emplace_back(20, 200);
+    value.emplace_back(30, 300);
+    std_value.emplace_back(10, 100);
+    std_value.emplace_back(20, 200);
+    std_value.emplace_back(30, 300);
+
+    value.reserve(8);
+    std_value.reserve(8);
+    auto* data_before = value.data();
+    const auto capacity_before = value.capacity();
+
+    auto result = value.emplace(value.cbegin() + 1, 15, 150);
+    auto std_result = std_value.emplace(std_value.cbegin() + 1, 15, 150);
+    assert(result == value.begin() + 1);
+    assert(std_result == std_value.begin() + 1);
+    assert(result->first == 15);
+    assert(result->second == 150);
+    assert(value.data() == data_before);
+    assert(value.capacity() == capacity_before);
+    assert_same_elements(value, std_value);
+
+    result = value.emplace(value.cbegin(), 5, 50);
+    std_result = std_value.emplace(std_value.cbegin(), 5, 50);
+    assert(result == value.begin());
+    assert(result->first == 5);
+    assert(result->second == 50);
+    assert(value.data() == data_before);
+    assert(value.capacity() == capacity_before);
+    assert_same_elements(value, std_value);
+
+    result = value.emplace(value.cend(), 40, 400);
+    std_result = std_value.emplace(std_value.cend(), 40, 400);
+    assert(result == value.end() - 1);
+    assert(result->first == 40);
+    assert(result->second == 400);
+    assert(value.data() == data_before);
+    assert(value.capacity() == capacity_before);
+    assert_same_elements(value, std_value);
+}
+
+void test_vector_emplace_reallocation(){
+    c20_stl::vector<EmplaceItem> value{{10, 100}, {20, 200}, {30, 300}};
+    std::vector<EmplaceItem> std_value{{10, 100}, {20, 200}, {30, 300}};
+
+    assert(value.size() == value.capacity());
+    auto* old_data = value.data();
+    auto result = value.emplace(value.cbegin() + 1, 15, 150);
+    auto std_result = std_value.emplace(std_value.cbegin() + 1, 15, 150);
+
+    assert(value.data() != old_data);
+    assert(value.size() == 4);
+    assert(value.capacity() >= value.size());
+    assert(result == value.begin() + 1);
+    assert(std_result == std_value.begin() + 1);
+    assert(result->first == 15);
+    assert(result->second == 150);
+    assert_same_elements(value, std_value);
+}
+
+void test_vector_emplace_move_only(){
+    c20_stl::vector<MoveOnly> value;
+    std::vector<MoveOnly> std_value;
+    value.reserve(4);
+    std_value.reserve(4);
+    value.emplace_back();
+    value.emplace_back();
+    std_value.emplace_back();
+    std_value.emplace_back();
+
+    auto* data_before = value.data();
+    auto result = value.emplace(value.cbegin() + 1);
+    auto std_result = std_value.emplace(std_value.cbegin() + 1);
+    assert(result == value.begin() + 1);
+    assert(std_result == std_value.begin() + 1);
+    assert(value.size() == 3);
+    assert(value.size() == std_value.size());
+    assert(value.data() == data_before);
+
+    c20_stl::vector<MoveOnly> expanding;
+    std::vector<MoveOnly> std_expanding;
+    expanding.emplace_back();
+    expanding.emplace_back();
+    std_expanding.emplace_back();
+    std_expanding.emplace_back();
+    assert(expanding.size() == expanding.capacity());
+
+    result = expanding.emplace(expanding.cbegin() + 1);
+    std_result = std_expanding.emplace(std_expanding.cbegin() + 1);
+    assert(result == expanding.begin() + 1);
+    assert(std_result == std_expanding.begin() + 1);
+    assert(expanding.size() == 3);
+    assert(expanding.size() == std_expanding.size());
+    assert(expanding.capacity() >= expanding.size());
+}
+
+void test_vector_emplace_self_reference(){
+    c20_stl::vector<EmplaceItem> value;
+    std::vector<EmplaceItem> std_value;
+    value.emplace_back(10, 100);
+    value.emplace_back(20, 200);
+    value.emplace_back(30, 300);
+    std_value.emplace_back(10, 100);
+    std_value.emplace_back(20, 200);
+    std_value.emplace_back(30, 300);
+
+    value.reserve(8);
+    std_value.reserve(8);
+    auto result = value.emplace(value.cbegin() + 1, value[0]);
+    auto std_result = std_value.emplace(std_value.cbegin() + 1, std_value[0]);
+    assert(result->first == 10);
+    assert(result->second == 100);
+    assert(std_result->first == 10);
+    assert(std_result->second == 100);
+    assert_same_elements(value, std_value);
+
+    c20_stl::vector<EmplaceItem> expanding;
+    std::vector<EmplaceItem> std_expanding;
+    expanding.emplace_back(10, 100);
+    expanding.emplace_back(20, 200);
+    std_expanding.emplace_back(10, 100);
+    std_expanding.emplace_back(20, 200);
+    assert(expanding.size() == expanding.capacity());
+
+    result = expanding.emplace(expanding.cbegin() + 1, expanding[1]);
+    std_result = std_expanding.emplace(std_expanding.cbegin() + 1,
+                                       std_expanding[1]);
+    assert(result->first == 20);
+    assert(result->second == 200);
+    assert(std_result->first == 20);
+    assert(std_result->second == 200);
+    assert_same_elements(expanding, std_expanding);
+}
+
+void test_vector_emplace_exception(){
+    ThrowingItem::alive = 0;
+    {
+        ThrowingItem other;
+        ThrowingItem::copies_before_throw = 100;
+        c20_stl::vector<ThrowingItem> value(3, other);
+
+        auto* data_before = value.data();
+        const auto size_before = value.size();
+        const auto capacity_before = value.capacity();
+        const int alive_before = ThrowingItem::alive;
+
+        auto check_reallocation_exception = [&](int copies_before_throw){
+            ThrowingItem::copies_before_throw = copies_before_throw;
+            bool threw = false;
+
+            try{
+                value.emplace(value.cbegin() + 1, other);
+            }
+            catch(int){
+                threw = true;
+            }
+
+            assert(threw);
+            assert(value.data() == data_before);
+            assert(value.size() == size_before);
+            assert(value.capacity() == capacity_before);
+            assert(ThrowingItem::alive == alive_before);
+        };
+
+        // 新元素构造、前缀构造、后缀首次构造、后缀第二次构造分别失败。
+        check_reallocation_exception(0);
+        check_reallocation_exception(1);
+        check_reallocation_exception(2);
+        check_reallocation_exception(3);
+    }
+    assert(ThrowingItem::alive == 0);
+
+    ThrowingItem::alive = 0;
+    {
+        ThrowingItem other;
+        ThrowingItem::copies_before_throw = 100;
+        c20_stl::vector<ThrowingItem> value(3, other);
+        ThrowingItem::copies_before_throw = 100;
+        value.reserve(6);
+
+        auto* data_before = value.data();
+        const auto size_before = value.size();
+        const auto capacity_before = value.capacity();
+        const int alive_before = ThrowingItem::alive;
+
+        // 容量内先构造临时元素，失败发生在任何搬移之前。
+        ThrowingItem::copies_before_throw = 0;
+        bool threw = false;
+        try{
+            value.emplace(value.cbegin() + 1, other);
+        }
+        catch(int){
+            threw = true;
+        }
+
+        assert(threw);
+        assert(value.data() == data_before);
+        assert(value.size() == size_before);
+        assert(value.capacity() == capacity_before);
+        assert(ThrowingItem::alive == alive_before);
+    }
+    assert(ThrowingItem::alive == 0);
+
+    ThrowingMoveAssignItem::alive = 0;
+    {
+        c20_stl::vector<ThrowingMoveAssignItem> value;
+        value.reserve(4);
+        value.emplace_back(10);
+        value.emplace_back(20);
+        value.emplace_back(30);
+
+        auto* data_before = value.data();
+        const auto size_before = value.size();
+        const auto capacity_before = value.capacity();
+        const int alive_before = ThrowingMoveAssignItem::alive;
+
+        // 第一次向后移动赋值失败。容器必须仍可析构，但元素内容允许已部分移动。
+        ThrowingMoveAssignItem::move_assignments_before_throw = 0;
+        bool threw = false;
+        try{
+            value.emplace(value.cbegin() + 1, 99);
+        }
+        catch(int){
+            threw = true;
+        }
+
+        assert(threw);
+        assert(value.data() == data_before);
+        assert(value.size() == size_before);
+        assert(value.capacity() == capacity_before);
+        assert(ThrowingMoveAssignItem::alive == alive_before);
+    }
+    assert(ThrowingMoveAssignItem::alive == 0);
+}
+
 }
 
 int main() {
@@ -2823,4 +3148,12 @@ int main() {
     c20_stl::test_vector_resize_value_length_error();
     c20_stl::test_vector_resize_value_copy_exception();
     c20_stl::test_vector_resize_value_self_reference();
+
+    c20_stl::test_vector_emplace_interface();
+    c20_stl::test_vector_emplace_basic();
+    c20_stl::test_vector_emplace_no_reallocation();
+    c20_stl::test_vector_emplace_reallocation();
+    c20_stl::test_vector_emplace_move_only();
+    c20_stl::test_vector_emplace_self_reference();
+    c20_stl::test_vector_emplace_exception();
 }
