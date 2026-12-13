@@ -512,7 +512,13 @@ public:
     }
 
     iterator insert(const_iterator pos, size_type count, const T& value){
-        return insert_range(pos, count, value);
+        return insert_fill(pos, count, value);
+    }
+
+    template <typename InputIt>
+        requires(!std::is_integral_v<InputIt>)
+    iterator insert(const_iterator pos, InputIt first, InputIt last){
+
     }
 
 
@@ -807,7 +813,7 @@ private:
     }
 
     template <typename U>
-    iterator insert_range(const_iterator pos, size_type count, const U& value){
+    iterator insert_fill(const_iterator pos, size_type count, const U& value){
         if(count == 0){
             return const_cast<iterator>(pos);
         }
