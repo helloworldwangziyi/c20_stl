@@ -1,6 +1,7 @@
 #include <cassert>
 #include <cstddef>
 #include <initializer_list>
+#include <iterator>
 #include <stdexcept>
 #include <c20_stl/vector.hpp>
 #include <c20_stl/type_traits.hpp>
@@ -3369,6 +3370,234 @@ void test_vector_insert_count_middle_exception(){
     assert(ThrowingMoveAssignItem::alive == 0);
 }
 
+void test_vector_insert_range_interface(){
+    c20_stl::vector<int> value;
+    std::vector<int> std_value;
+    int source[1] = {42};
+
+    static_assert(c20_stl::is_same_v<
+        decltype(value.insert(value.cend(), source, source + 1)),
+        c20_stl::vector<int>::iterator>);
+    static_assert(std::is_same_v<
+        decltype(*value.insert(value.cend(), source, source + 1)),
+        decltype(*std_value.insert(std_value.cend(), source, source + 1))>);
+    static_assert(noexcept(value.insert(value.cend(), source, source + 1)) ==
+                  noexcept(std_value.insert(std_value.cend(), source, source + 1)));
+}
+
+void test_vector_insert_range_empty(){
+    int source[2] = {40, 50};
+    c20_stl::vector<int> empty;
+    std::vector<int> std_empty;
+
+    auto result = empty.insert(empty.cend(), source, source);
+    auto std_result = std_empty.insert(std_empty.cend(), source, source);
+    assert(result == empty.end());
+    assert(std_result == std_empty.end());
+    assert(empty.data() == nullptr);
+    assert(empty.size() == 0);
+    assert(empty.capacity() == 0);
+
+    c20_stl::vector<int> value{10, 20, 30};
+    std::vector<int> std_value{10, 20, 30};
+    value.reserve(6);
+    std_value.reserve(6);
+    auto* data_before = value.data();
+    const auto capacity_before = value.capacity();
+
+    result = value.insert(value.cbegin() + 1, source, source);
+    std_result = std_value.insert(std_value.cbegin() + 1, source, source);
+    assert(result == value.begin() + 1);
+    assert(std_result == std_value.begin() + 1);
+    assert(value.data() == data_before);
+    assert(value.capacity() == capacity_before);
+    assert_same_elements(value, std_value);
+}
+
+void test_vector_insert_range_basic(){
+    int source[3] = {20, 30, 40};
+    c20_stl::vector<int> value{10, 50};
+    std::vector<int> std_value{10, 50};
+    value.reserve(8);
+    std_value.reserve(8);
+    auto* data_before = value.data();
+
+    auto result = value.insert(value.cbegin() + 1, source, source + 3);
+    auto std_result = std_value.insert(std_value.cbegin() + 1, source, source + 3);
+    assert(result == value.begin() + 1);
+    assert(*result == 20);
+    assert(std_result == std_value.begin() + 1);
+    assert(value.data() == data_before);
+    assert_same_elements(value, std_value);
+}
+
+void test_vector_insert_range_no_reallocation(){
+    int first_source[2] = {80, 90};
+    c20_stl::vector<int> long_suffix{10, 20, 30, 40, 50};
+    std::vector<int> std_long_suffix{10, 20, 30, 40, 50};
+    long_suffix.reserve(8);
+    std_long_suffix.reserve(8);
+    auto* data_before = long_suffix.data();
+
+    auto result = long_suffix.insert(long_suffix.cbegin() + 1,
+                                     first_source, first_source + 2);
+    auto std_result = std_long_suffix.insert(std_long_suffix.cbegin() + 1,
+                                             first_source, first_source + 2);
+    assert(result == long_suffix.begin() + 1);
+    assert(std_result == std_long_suffix.begin() + 1);
+    assert(long_suffix.data() == data_before);
+    assert_same_elements(long_suffix, std_long_suffix);
+
+    int second_source[4] = {60, 70, 80, 90};
+    c20_stl::vector<int> short_suffix{10, 20, 30};
+    std::vector<int> std_short_suffix{10, 20, 30};
+    short_suffix.reserve(10);
+    std_short_suffix.reserve(10);
+    data_before = short_suffix.data();
+
+    result = short_suffix.insert(short_suffix.cbegin() + 2,
+                                 second_source, second_source + 4);
+    std_result = std_short_suffix.insert(std_short_suffix.cbegin() + 2,
+                                         second_source, second_source + 4);
+    assert(result == short_suffix.begin() + 2);
+    assert(std_result == std_short_suffix.begin() + 2);
+    assert(short_suffix.data() == data_before);
+    assert_same_elements(short_suffix, std_short_suffix);
+
+    result = short_suffix.insert(short_suffix.cend(),
+                                 first_source, first_source + 2);
+    std_result = std_short_suffix.insert(std_short_suffix.cend(),
+                                         first_source, first_source + 2);
+    assert(result == short_suffix.end() - 2);
+    assert(std_result == std_short_suffix.end() - 2);
+    assert(short_suffix.data() == data_before);
+    assert_same_elements(short_suffix, std_short_suffix);
+}
+
+void test_vector_insert_range_reallocation(){
+    int source[3] = {20, 30, 40};
+    c20_stl::vector<int> empty;
+    std::vector<int> std_empty;
+    auto result = empty.insert(empty.cend(), source, source + 3);
+    auto std_result = std_empty.insert(std_empty.cend(), source, source + 3);
+    assert(result == empty.begin());
+    assert(std_result == std_empty.begin());
+    assert(empty.capacity() >= empty.size());
+    assert_same_elements(empty, std_empty);
+
+    c20_stl::vector<int> value{10, 50};
+    std::vector<int> std_value{10, 50};
+    assert(value.size() == value.capacity());
+    result = value.insert(value.cbegin() + 1, source, source + 3);
+    std_result = std_value.insert(std_value.cbegin() + 1, source, source + 3);
+    assert(result == value.begin() + 1);
+    assert(std_result == std_value.begin() + 1);
+    assert(value.size() == 5);
+    assert(value.capacity() >= value.size());
+    assert_same_elements(value, std_value);
+}
+
+void test_vector_insert_range_input_iterator(){
+    class SinglePassInput{
+    public:
+        using iterator_category = std::input_iterator_tag;
+        using value_type = int;
+        using difference_type = std::ptrdiff_t;
+        using pointer = const int*;
+        using reference = const int&;
+
+        SinglePassInput(int** current, int* end, bool sentinel)
+            : current_(current), end_(end), sentinel_(sentinel){}
+
+        reference operator*() const{
+            return **current_;
+        }
+
+        SinglePassInput& operator++(){
+            ++*current_;
+            return *this;
+        }
+
+        SinglePassInput operator++(int){
+            SinglePassInput old = *this;
+            ++*current_;
+            return old;
+        }
+
+        bool operator==(const SinglePassInput& other) const{
+            if(sentinel_ == other.sentinel_){
+                return true;
+            }
+            return *current_ == end_;
+        }
+
+    private:
+        int** current_;
+        int* end_;
+        bool sentinel_;
+    };
+
+    struct SinglePassRange{
+        int values[3];
+        int* current;
+
+        SinglePassRange() : values{20, 30, 40}, current(values){}
+
+        SinglePassInput begin(){
+            return SinglePassInput(&current, values + 3, false);
+        }
+
+        SinglePassInput end(){
+            return SinglePassInput(&current, values + 3, true);
+        }
+    };
+
+    SinglePassRange range;
+    c20_stl::vector<int> value{10, 50};
+    std::vector<int> std_value{10, 50};
+    value.reserve(6);
+    std_value.reserve(6);
+
+    auto result = value.insert(value.cbegin() + 1, range.begin(), range.end());
+    auto std_result = std_value.insert(std_value.cbegin() + 1,
+                                       range.values, range.values + 3);
+    assert(result == value.begin() + 1);
+    assert(std_result == std_value.begin() + 1);
+    assert_same_elements(value, std_value);
+}
+
+void test_vector_insert_range_exception(){
+    ThrowingItem::alive = 0;
+    {
+        ThrowingItem other;
+        ThrowingItem::copies_before_throw = 100;
+        c20_stl::vector<ThrowingItem> value(2, other);
+        ThrowingItem source[3];
+
+        auto* data_before = value.data();
+        const auto size_before = value.size();
+        const auto capacity_before = value.capacity();
+        const int alive_before = ThrowingItem::alive;
+
+        // 暂存 3 个元素后，第 2 个新元素构造失败。
+        ThrowingItem::copies_before_throw = 4;
+        bool threw = false;
+        try{
+            value.insert(value.cbegin() + 1, source, source + 3);
+        }
+        catch(int){
+            threw = true;
+        }
+
+        assert(threw);
+        assert(value.data() == data_before);
+        assert(value.size() == size_before);
+        assert(value.capacity() == capacity_before);
+        assert(ThrowingItem::alive == alive_before);
+    }
+    assert(ThrowingItem::alive == 0);
+}
+
 }
 
 int main() {
@@ -3480,4 +3709,12 @@ int main() {
     c20_stl::test_vector_insert_count_reallocation();
     c20_stl::test_vector_insert_count_reallocation_exception();
     c20_stl::test_vector_insert_count_middle_exception();
+
+    c20_stl::test_vector_insert_range_interface();
+    c20_stl::test_vector_insert_range_empty();
+    c20_stl::test_vector_insert_range_basic();
+    c20_stl::test_vector_insert_range_no_reallocation();
+    c20_stl::test_vector_insert_range_reallocation();
+    c20_stl::test_vector_insert_range_input_iterator();
+    c20_stl::test_vector_insert_range_exception();
 }

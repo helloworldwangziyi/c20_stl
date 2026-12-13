@@ -518,7 +518,7 @@ public:
     template <typename InputIt>
         requires(!std::is_integral_v<InputIt>)
     iterator insert(const_iterator pos, InputIt first, InputIt last){
-
+        return insert_range_impl(pos, first, last);
     }
 
 
@@ -943,6 +943,196 @@ private:
         try{
             for(size_type i = 0; i < count; ++i){
                 construct_at(new_values_finish, value_copy);
+                ++new_values_finish;
+            }
+
+            for(size_type i = 0; i < index; ++i){
+                if constexpr(std::is_nothrow_move_constructible_v<T> ||
+                             !std::is_copy_constructible_v<T>){
+                    construct_at(new_prefix_finish, c20_stl::move(old_start[i]));
+                }
+                else{
+                    construct_at(new_prefix_finish, old_start[i]);
+                }
+                ++new_prefix_finish;
+            }
+
+            for(size_type i = index; i < old_size; ++i){
+                if constexpr(std::is_nothrow_move_constructible_v<T> ||
+                             !std::is_copy_constructible_v<T>){
+                    construct_at(new_suffix_finish, c20_stl::move(old_start[i]));
+                }
+                else{
+                    construct_at(new_suffix_finish, old_start[i]);
+                }
+                ++new_suffix_finish;
+            }
+        }catch(...){
+            while(new_suffix_finish != new_suffix){
+                --new_suffix_finish;
+                destroy_at(new_suffix_finish);
+            }
+            while(new_values_finish != new_inserted){
+                --new_values_finish;
+                destroy_at(new_values_finish);
+            }
+            while(new_prefix_finish != new_start){
+                --new_prefix_finish;
+                destroy_at(new_prefix_finish);
+            }
+            allocator_.deallocate(new_start, new_capacity);
+            throw;
+        }
+
+        while(old_finish != old_start){
+            --old_finish;
+            destroy_at(old_finish);
+        }
+        if(old_start != nullptr){
+            allocator_.deallocate(old_start, old_capacity);
+        }
+
+        start_ = new_start;
+        finish_ = new_suffix_finish;
+        end_of_storage_ = new_start + new_capacity;
+        return new_inserted;
+    }
+
+    template <typename InputIt>
+    iterator insert_range_impl(const_iterator pos, InputIt first, InputIt last){
+        if(first == last){
+            return const_cast<iterator>(pos);
+        }
+
+        // input iterator 只遍历一次，后续插入统一操作暂存缓冲区。
+        vector<T> buffer;
+        for(; first != last; ++first){
+            buffer.emplace_back(*first);
+        }
+        return insert_buffer(pos, buffer);
+    }
+
+    iterator insert_buffer(const_iterator pos, vector<T>& buffer){
+        const size_type count = buffer.size();
+        if(count == 0){
+            return const_cast<iterator>(pos);
+        }
+
+        const size_type old_size = size();
+        const size_type old_capacity = capacity();
+        const size_type index = pos == cend() ? old_size : (pos - cbegin());
+        if(count > max_size() - old_size){
+            throw std::length_error("vector::insert: size reached max_size");
+        }
+
+        if(old_size + count <= old_capacity){
+            if(index == old_size){
+                pointer old_finish = finish_;
+                pointer new_finish = old_finish;
+                try{
+                    for(size_type i = 0; i < count; ++i){
+                        construct_at(new_finish, c20_stl::move(buffer[i]));
+                        ++new_finish;
+                    }
+                }catch(...){
+                    while(new_finish != old_finish){
+                        --new_finish;
+                        destroy_at(new_finish);
+                    }
+                    throw;
+                }
+                finish_ = new_finish;
+                return old_finish;
+            }
+
+            pointer insert_pos = start_ + index;
+            pointer old_finish = finish_;
+            const size_type suffix_length = old_size - index;
+
+            if(suffix_length > count){
+                pointer raw_finish = old_finish;
+                try{
+                    for(size_type i = 0; i < count; ++i){
+                        construct_at(raw_finish,
+                                     c20_stl::move(*(old_finish - count + i)));
+                        ++raw_finish;
+                    }
+
+                    pointer p = old_finish - count;
+                    while(p != insert_pos){
+                        --p;
+                        *(p + count) = c20_stl::move(*p);
+                    }
+
+                    for(size_type i = 0; i < count; ++i){
+                        *(insert_pos + i) = c20_stl::move(buffer[i]);
+                    }
+                }catch(...){
+                    while(raw_finish != old_finish){
+                        --raw_finish;
+                        destroy_at(raw_finish);
+                    }
+                    throw;
+                }
+
+                finish_ = raw_finish;
+                return insert_pos;
+            }
+
+            pointer new_suffix_begin = insert_pos + count;
+            pointer new_suffix_finish = new_suffix_begin;
+            pointer new_values_begin = old_finish;
+            pointer new_values_finish = new_values_begin;
+
+            try{
+                for(pointer p = insert_pos; p != old_finish; ++p){
+                    construct_at(new_suffix_finish, c20_stl::move(*p));
+                    ++new_suffix_finish;
+                }
+
+                // 前 suffix_length 个新元素用于覆盖旧对象，其余构造到裸内存。
+                for(size_type i = suffix_length; i < count; ++i){
+                    construct_at(new_values_finish, c20_stl::move(buffer[i]));
+                    ++new_values_finish;
+                }
+
+                for(size_type i = 0; i < suffix_length; ++i){
+                    *(insert_pos + i) = c20_stl::move(buffer[i]);
+                }
+            }catch(...){
+                while(new_values_finish != new_values_begin){
+                    --new_values_finish;
+                    destroy_at(new_values_finish);
+                }
+                while(new_suffix_finish != new_suffix_begin){
+                    --new_suffix_finish;
+                    destroy_at(new_suffix_finish);
+                }
+                throw;
+            }
+
+            finish_ = old_finish + count;
+            return insert_pos;
+        }
+
+        const size_type required_capacity = old_size + count;
+        const size_type recommended_capacity = recommend_capacity(required_capacity);
+        const size_type new_capacity = recommended_capacity < required_capacity
+                                     ? required_capacity
+                                     : recommended_capacity;
+
+        pointer old_start = start_;
+        pointer old_finish = finish_;
+        pointer new_start = allocator_.allocate(new_capacity);
+        pointer new_inserted = new_start + index;
+        pointer new_prefix_finish = new_start;
+        pointer new_values_finish = new_inserted;
+        pointer new_suffix = new_inserted + count;
+        pointer new_suffix_finish = new_suffix;
+
+        try{
+            for(size_type i = 0; i < count; ++i){
+                construct_at(new_values_finish, c20_stl::move(buffer[i]));
                 ++new_values_finish;
             }
 
